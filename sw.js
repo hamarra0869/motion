@@ -1,8 +1,8 @@
 /* Service worker : application utilisable hors connexion.
    Changer VERSION à chaque mise à jour de index.html pour forcer le rafraîchissement. */
-const VERSION = "teaser-v2";
+const VERSION = "teaser-v3";
 const SHELL = ["./", "index.html", "manifest.json", "icons/icon-192.png", "icons/icon-512.png",
-  "fonts/inter-latin-wght.woff2", "media/chawarma.mp4"];
+  "fonts/inter-latin-wght.woff2", "media/chawarma.mp4", "lib/mp4-muxer.js"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
