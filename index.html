@@ -264,6 +264,7 @@
     <p class="status-note" id="statusNote" role="status" aria-live="polite"></p>
   </main>
 
+  <script src="lib/mp4-muxer.js"></script>
   <script>
   (() => {
     "use strict";
@@ -369,6 +370,7 @@
 
     function loadClip(src, readyMsg) {
       hasVideo = false;
+      hasLastFrame = false;
       video.onloadeddata = null;
       video.onerror = null;
       if (!src) {
@@ -551,6 +553,14 @@
       }
     }
 
+    // Dernière image vidéo valide : affichée pendant un saut dans la vidéo (retour au début, export)
+    // au lieu de l'animation de secours, qui apparaissait une fraction de seconde.
+    const lastFrame = document.createElement("canvas");
+    lastFrame.width = W;
+    lastFrame.height = MEDIA_H;
+    const lastCtx = lastFrame.getContext("2d");
+    let hasLastFrame = false;
+
     function drawMedia(t) {
       ctx.save();
       ctx.beginPath();
@@ -558,7 +568,14 @@
       ctx.clip();
       ctx.fillStyle = "#1C1917";
       ctx.fillRect(0, 0, W, MEDIA_H);
-      if (!(hasVideo && video.readyState >= 2 && drawVideoCover())) drawFallback(t);
+      if (hasVideo && video.readyState >= 2 && !video.seeking && drawVideoCover()) {
+        lastCtx.drawImage(canvas, 0, 0, W, MEDIA_H, 0, 0, W, MEDIA_H);
+        hasLastFrame = true;
+      } else if (hasVideo && hasLastFrame) {
+        ctx.drawImage(lastFrame, 0, 0);
+      } else if (!hasVideo) {
+        drawFallback(t);
+      }
       ctx.restore();
     }
 
@@ -672,101 +689,165 @@
     }
 
     /* ================= Boucle ================= */
-    function frame(now) {
-      if (!exporting && now - cycleStart >= CYCLE * 1000) restartCycle();
-      const t = Math.min(CYCLE, (now - cycleStart) / 1000);
+    function drawScene(t) {
       drawMedia(t);
       drawTopBar(t);
       drawCard(t);
       drawProgress(t);
+    }
+
+    function frame(now) {
+      if (!exporting) {   // pendant l'export, c'est l'export qui dessine chaque image
+        if (now - cycleStart >= CYCLE * 1000) restartCycle();
+        drawScene(Math.min(CYCLE, (now - cycleStart) / 1000));
+      }
       requestAnimationFrame(frame);
     }
 
-    /* ================= Export vidéo (MediaRecorder) ================= */
-    const MIME_CANDIDATES = [
-      "video/mp4;codecs=avc1.42E01F",
-      "video/mp4;codecs=avc1",
-      "video/mp4",
-      "video/webm;codecs=vp9",
-      "video/webm;codecs=vp8",
-      "video/webm"
-    ];
-
-    function pickMime() {
-      if (typeof MediaRecorder === "undefined" || !MediaRecorder.isTypeSupported) return null;
-      return MIME_CANDIDATES.find(m => MediaRecorder.isTypeSupported(m)) || null;
-    }
+    /* ================= Export vidéo =================
+       Voie 1 (Chrome, Safari 16.4+) : WebCodecs + mp4-muxer. Chaque image est calculée l'une après l'autre :
+         MP4 classique avec une durée correcte, aucune image sautée, même sur un téléphone lent.
+       Voie 2 (navigateurs plus anciens) : MediaRecorder en temps réel. */
+    const FPS = 30;
+    const TOTAL_FRAMES = CYCLE * FPS;
+    const AVC_CODECS = ["avc1.640028", "avc1.4d0028", "avc1.42002a", "avc1.42001f"];
 
     function slug(s) {
       return (s || "teaser").normalize("NFD").replace(/[̀-ͯ]/g, "")
         .replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "teaser";
     }
 
-    let abortReason = null;
-    document.addEventListener("visibilitychange", () => {
-      if (exporting && document.hidden) abortReason = "L'application est passée en arrière-plan : export annulé. Gardez l'écran allumé pendant les 10 s.";
-    });
-
-    async function exportVideo() {
-      if (exporting) return;
-      const mime = pickMime();
-      if (!mime || !canvas.captureStream) {
-        say("Ce navigateur ne sait pas exporter la vidéo. Utilisez Chrome (Android) ou Safari 14.3+ (iPhone), ou l'enregistreur d'écran.");
-        return;
+    async function pickAvcConfig() {
+      if (typeof VideoEncoder === "undefined" || typeof VideoFrame === "undefined" || !window.Mp4Muxer) return null;
+      for (const codec of AVC_CODECS) {
+        const config = { codec, width: W, height: H, bitrate: 6_000_000, framerate: FPS, avc: { format: "avc" } };
+        try {
+          const r = await VideoEncoder.isConfigSupported(config);
+          if (r.supported) return r.config;
+        } catch (_) {}
       }
+      return null;
+    }
 
-      const btn = $("#exportBtn");
-      const badge = $("#recBadge");
-      exporting = true;
-      abortReason = null;
-      btn.disabled = true;
-      badge.hidden = false;
-      $("#resultRow").hidden = true;
+    const MIME_CANDIDATES = ["video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm"];
+    function pickMime() {
+      if (typeof MediaRecorder === "undefined" || !MediaRecorder.isTypeSupported || !canvas.captureStream) return null;
+      return MIME_CANDIDATES.find(m => MediaRecorder.isTypeSupported(m)) || null;
+    }
 
-      let wakeLock = null;
-      try { wakeLock = await navigator.wakeLock?.request("screen"); } catch (_) {}
+    function seekVideo(time) {
+      return new Promise(resolve => {
+        if (Math.abs(video.currentTime - time) < 0.001 && video.readyState >= 2) return resolve();
+        const done = () => { video.removeEventListener("seeked", done); clearTimeout(guard); resolve(); };
+        const guard = setTimeout(done, 1500);   // sécurité : ne jamais bloquer l'export
+        video.addEventListener("seeked", done);
+        video.currentTime = time;
+      });
+    }
 
-      const stream = canvas.captureStream(30);
+    // Voie 1 : image par image
+    async function encodeFrameByFrame(config, onProgress) {
+      const target = new Mp4Muxer.ArrayBufferTarget();
+      const muxer = new Mp4Muxer.Muxer({
+        target,
+        video: { codec: "avc", width: W, height: H, frameRate: FPS },
+        fastStart: "in-memory",
+        firstTimestampBehavior: "offset"
+      });
+      let encodeError = null;
+      const encoder = new VideoEncoder({
+        output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+        error: e => { encodeError = e; }
+      });
+      encoder.configure(config);
+
+      const clipLen = hasVideo && isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+      if (hasVideo) video.pause();
+
+      for (let i = 0; i < TOTAL_FRAMES; i++) {
+        if (encodeError) throw encodeError;
+        const t = i / FPS;
+        if (clipLen) await seekVideo(Math.min(t % clipLen, clipLen - 0.01));
+        drawScene(t);
+        const vf = new VideoFrame(canvas, { timestamp: Math.round(i * 1e6 / FPS), duration: Math.round(1e6 / FPS) });
+        encoder.encode(vf, { keyFrame: i % (FPS * 2) === 0 });
+        vf.close();
+        while (encoder.encodeQueueSize > 4) await new Promise(r => setTimeout(r, 5));
+        if (i % 6 === 0) { onProgress(i / TOTAL_FRAMES); await new Promise(r => setTimeout(r, 0)); }
+      }
+      await encoder.flush();
+      encoder.close();
+      if (encodeError) throw encodeError;
+      muxer.finalize();
+      return new Blob([target.buffer], { type: "video/mp4" });
+    }
+
+    // Voie 2 : enregistrement en temps réel (10 s)
+    async function recordRealtime(mime, onProgress) {
+      if (hasVideo) { await seekVideo(0); video.play().catch(() => {}); }
+      const stream = canvas.captureStream(FPS);
       const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 8_000_000 });
       const chunks = [];
       rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
       const stopped = new Promise(r => { rec.onstop = r; });
-
-      restartCycle();
-      rec.start(250);
-
-      // Compte à rebours visible
       const t0 = performance.now();
+      rec.start(250);
       await new Promise(resolve => {
-        const tick = () => {
-          const left = CYCLE - (performance.now() - t0) / 1000;
-          if (abortReason || left <= -0.05) return resolve();
-          badge.textContent = `Export en cours… ${Math.ceil(Math.max(0, left))} s`;
-          setTimeout(tick, 100);
+        const tick = now => {
+          const t = (now - t0) / 1000;
+          drawScene(Math.min(CYCLE, t));
+          onProgress(Math.min(1, t / CYCLE));
+          if (t >= CYCLE + 0.05) return resolve();
+          requestAnimationFrame(tick);
         };
-        tick();
+        requestAnimationFrame(tick);
       });
-
       rec.stop();
       await stopped;
       stream.getTracks().forEach(tr => tr.stop());
-      try { await wakeLock?.release(); } catch (_) {}
+      return new Blob(chunks, { type: mime.split(";")[0] });
+    }
 
+    async function exportVideo() {
+      if (exporting) return;
+      const btn = $("#exportBtn");
+      const badge = $("#recBadge");
+
+      const config = await pickAvcConfig();
+      const mime = config ? null : pickMime();
+      if (!config && !mime) {
+        say("Ce navigateur ne sait pas exporter la vidéo. Utilisez Chrome à jour (Android) ou Safari 16.4+ (iPhone), ou l'enregistreur d'écran.");
+        return;
+      }
+
+      exporting = true;
+      btn.disabled = true;
+      badge.hidden = false;
+      $("#resultRow").hidden = true;
+      let wakeLock = null;
+      try { wakeLock = await navigator.wakeLock?.request("screen"); } catch (_) {}
+
+      const onProgress = p => { badge.textContent = `Export en cours… ${Math.round(p * 100)} %`; };
+      let blob = null;
+      try {
+        blob = config ? await encodeFrameByFrame(config, onProgress) : await recordRealtime(mime, onProgress);
+      } catch (err) {
+        console.error(err);
+        say("L'export a échoué sur ce téléphone. Réessayez, ou utilisez l'enregistreur d'écran.");
+      }
+
+      try { await wakeLock?.release(); } catch (_) {}
       exporting = false;
       btn.disabled = false;
       badge.hidden = true;
       restartCycle();
+      if (!blob) return;
 
-      if (abortReason) { say(abortReason); return; }
-
-      const type = mime.split(";")[0];
-      const ext = type === "video/mp4" ? "mp4" : "webm";
-      const blob = new Blob(chunks, { type });
+      const ext = blob.type === "video/mp4" ? "mp4" : "webm";
       const name = `${slug(state.brand)}-teaser-9x16.${ext}`;
-
       if (exportUrl) URL.revokeObjectURL(exportUrl);
       exportUrl = URL.createObjectURL(blob);
-      exportFile = new File([blob], name, { type });
+      exportFile = new File([blob], name, { type: blob.type });
 
       const link = $("#downloadLink");
       link.href = exportUrl;
@@ -776,7 +857,7 @@
 
       const mb = (blob.size / 1e6).toFixed(1);
       say(ext === "mp4"
-        ? `Vidéo prête : ${name} (${mb} Mo).`
+        ? `Vidéo prête : ${name} (${mb} Mo, 10 s).`
         : `Vidéo prête : ${name} (${mb} Mo). Format WebM : certains statuts WhatsApp le refusent, convertissez-le en MP4 si besoin.`);
     }
 
@@ -802,7 +883,7 @@
 
     fontsReady.then(() => {
       applyPreset("food");
-      if (!pickMime()) say("Aperçu disponible. L'export vidéo n'est pas pris en charge par ce navigateur : utilisez Chrome ou Safari récent.");
+      if (typeof VideoEncoder === "undefined" && !pickMime()) say("Aperçu disponible. L'export vidéo n'est pas pris en charge par ce navigateur : utilisez Chrome ou Safari récent.");
       requestAnimationFrame(frame);
     });
 
