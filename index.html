@@ -7,16 +7,26 @@
   <meta name="description" content="Habillage d'un clip vidéo en publicité verticale 9:16 (enseigne, tarif, WhatsApp) et export vidéo, 100 % dans le navigateur." />
   <meta name="theme-color" content="#141413" />
   <link rel="manifest" href="manifest.json" />
+  <link rel="preload" href="fonts/inter-latin-wght.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="icon" href="icons/icon-192.png" type="image/png" />
   <link rel="apple-touch-icon" href="icons/icon-192.png" />
   <style>
+    /* Police intégrée : même rendu (et même gras) sur tous les téléphones, hors connexion compris. Licence : fonts/OFL.txt */
+    @font-face {
+      font-family: "Inter";
+      src: url("fonts/inter-latin-wght.woff2") format("woff2");
+      font-weight: 100 900;
+      font-style: normal;
+      font-display: block;
+    }
+
     :root {
       --paper: #F7F6F2;
       --ink: #141413;
       --muted: #57534E;
       --rule: #E2DFD7;
       --line: #CFCBC0;
-      --font: "Helvetica Neue", Helvetica, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+      --font: "Inter", "Helvetica Neue", Helvetica, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
     }
 
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -264,12 +274,13 @@
     const CARD_Y = MEDIA_H;                // cartel papier en dessous
     const CYCLE = 10;                      // secondes
     const FADE_OUT_AT = 9.4;
-    const FONT = '"Helvetica Neue", Helvetica, Arial, sans-serif';
+    const FONT = '"Inter", "Helvetica Neue", Helvetica, Arial, sans-serif';
     const PAD = 44;
 
     /* Enseignes fictives : la page est publique */
     const PRESETS = {
       food: {
+        video: "media/chawarma.mp4",   // clip de démonstration (remplacé par un fichier importé)
         accent: "#C83E2B",
         brand: "GRILL 225",
         location: "Cocody · Abidjan",
@@ -336,7 +347,13 @@
       colorInput.value = p.accent;
       document.querySelectorAll(".preset-btn").forEach(b =>
         b.setAttribute("aria-pressed", String(b.dataset.preset === key)));
-      restartCycle();
+      if (userClip) { restartCycle(); return; }
+      if (p.video) {
+        loadClip(p.video, "Clip de démonstration chargé. Importez votre propre clip pour le remplacer, puis « Exporter la vidéo ».");
+      } else {
+        loadClip("");
+        say("Animation par défaut. Importez un clip, ajustez les textes puis « Exporter la vidéo ».");
+      }
     }
 
     $("#presetsRow").addEventListener("click", e => {
@@ -348,35 +365,41 @@
     colorInput.addEventListener("input", () => { state.accent = colorInput.value; });
 
     /* ================= Vidéo locale (jamais envoyée sur un serveur) ================= */
+    let userClip = false;   // true : un fichier choisi sur le téléphone remplace le clip du préréglage
+
+    function loadClip(src, readyMsg) {
+      hasVideo = false;
+      video.onloadeddata = null;
+      video.onerror = null;
+      if (!src) {
+        video.pause();
+        video.removeAttribute("src");
+        video.load();
+        restartCycle();
+        return;
+      }
+      say("Chargement du clip…");
+      video.onloadeddata = () => { hasVideo = true; restartCycle(); say(readyMsg); };
+      video.onerror = () => { hasVideo = false; say("Ce clip ne peut pas être lu par ce navigateur. Essayez un .mp4 (H.264)."); };
+      video.src = src;
+    }
+
     $("#inVideo").addEventListener("change", e => {
       const file = e.target.files[0];
-      if (!file) return;
+      if (!file || exporting) return;
       if (videoUrl) URL.revokeObjectURL(videoUrl);
       videoUrl = URL.createObjectURL(file);
-      hasVideo = false;
-      say("Chargement du clip…");
-      video.src = videoUrl;
-      video.onloadeddata = () => {
-        hasVideo = true;
-        restartCycle();
-        say(`Clip chargé : ${file.name}. Vérifiez l'aperçu puis exportez.`);
-      };
-      video.onerror = () => {
-        hasVideo = false;
-        say("Ce clip ne peut pas être lu par ce navigateur. Essayez un .mp4 (H.264).");
-      };
+      userClip = true;
+      loadClip(videoUrl, `Clip chargé : ${file.name}. Vérifiez l'aperçu puis exportez.`);
     });
 
     $("#clearVideoBtn").addEventListener("click", () => {
       if (exporting) return;
-      hasVideo = false;
-      video.pause();
-      video.removeAttribute("src");
-      video.load();
-      if (videoUrl) { URL.revokeObjectURL(videoUrl); videoUrl = null; }
+      userClip = false;
       $("#inVideo").value = "";
-      say("Clip retiré : retour à l'animation par défaut.");
-      restartCycle();
+      loadClip("");
+      if (videoUrl) { URL.revokeObjectURL(videoUrl); videoUrl = null; }
+      say("Clip retiré : animation par défaut. Rechoisir un préréglage recharge son clip de démonstration.");
     });
 
     function restartCycle() {
@@ -769,11 +792,19 @@
     });
 
     /* ================= Démarrage ================= */
-    applyPreset("food");
-    say(pickMime()
-      ? "Prêt. Importez un clip, ajustez les textes puis « Exporter la vidéo » (10 s, garder l'écran allumé)."
-      : "Aperçu disponible. L'export vidéo n'est pas pris en charge par ce navigateur.");
-    requestAnimationFrame(frame);
+    // Attendre la police avant le premier dessin (sinon le canvas utilise la police du système)
+    const fontsReady = document.fonts
+      ? Promise.race([
+          Promise.all([400, 600, 700, 800, 900].map(w => document.fonts.load(`${w} 40px "Inter"`))),
+          new Promise(r => setTimeout(r, 3000))
+        ]).catch(() => {})
+      : Promise.resolve();
+
+    fontsReady.then(() => {
+      applyPreset("food");
+      if (!pickMime()) say("Aperçu disponible. L'export vidéo n'est pas pris en charge par ce navigateur : utilisez Chrome ou Safari récent.");
+      requestAnimationFrame(frame);
+    });
 
     if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
       navigator.serviceWorker.register("sw.js").catch(() => {});
