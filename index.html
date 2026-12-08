@@ -1,0 +1,784 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Studio Carré — Teaser 9:16</title>
+  <meta name="description" content="Habillage d'un clip vidéo en publicité verticale 9:16 (enseigne, tarif, WhatsApp) et export vidéo, 100 % dans le navigateur." />
+  <meta name="theme-color" content="#141413" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icons/icon-192.png" type="image/png" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <style>
+    :root {
+      --paper: #F7F6F2;
+      --ink: #141413;
+      --muted: #57534E;
+      --rule: #E2DFD7;
+      --line: #CFCBC0;
+      --font: "Helvetica Neue", Helvetica, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: var(--font);
+      background: #EAE7DF;
+      color: var(--ink);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+      padding: 20px 16px 32px;
+      gap: 20px;
+    }
+
+    button, input { font: inherit; }
+
+    /* Aperçu 360x640 ; rendu interne 720x1280 */
+    .stage {
+      position: relative;
+      width: 360px;
+      max-width: 100%;
+      aspect-ratio: 9 / 16;
+      background: var(--paper);
+      border: 1px solid var(--line);
+      box-shadow: 0 12px 30px rgba(20, 20, 19, .12);
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+
+    #masterCanvas { width: 100%; height: 100%; display: block; }
+
+    .rec-badge {
+      position: absolute;
+      top: 12px; left: 50%;
+      transform: translateX(-50%);
+      background: #DC2626;
+      color: #fff;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: .06em;
+      padding: 5px 12px;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    .rec-badge[hidden] { display: none; }
+
+    /* La vidéo source doit rester « visible » pour que les navigateurs mobiles la décodent */
+    #sourceVideo {
+      position: fixed;
+      left: 0; top: 0;
+      width: 2px; height: 2px;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .controls {
+      width: 100%;
+      max-width: 460px;
+      background: var(--paper);
+      border: 1px solid var(--line);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .controls-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid var(--rule);
+      padding-bottom: 10px;
+    }
+
+    .controls-header h1 {
+      font-size: 13px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: .05em;
+    }
+
+    .color-input {
+      width: 32px; height: 26px;
+      border: 1px solid var(--line);
+      background: none;
+      cursor: pointer;
+    }
+
+    .field-title, label {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: .04em;
+    }
+
+    label { display: flex; flex-direction: column; gap: 5px; }
+    fieldset { border: 0; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+
+    .presets-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+
+    .preset-btn {
+      background: #fff;
+      color: var(--ink);
+      border: 1px solid var(--line);
+      padding: 8px 6px;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      cursor: pointer;
+    }
+
+    .preset-btn[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
+    input[type="text"] {
+      background: #fff;
+      border: 1px solid var(--line);
+      color: var(--ink);
+      padding: 9px 10px;
+      font-size: 16px; /* 16 px : évite le zoom automatique d'iOS au focus */
+      width: 100%;
+      text-transform: none;
+      letter-spacing: 0;
+      font-weight: 400;
+    }
+
+    .video-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .video-row input[type="file"] { font-size: 12px; color: var(--ink); flex: 1; min-width: 0; }
+
+    .small-btn {
+      background: #fff;
+      border: 1px solid var(--line);
+      padding: 6px 10px;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      cursor: pointer;
+    }
+
+    .btn-row { display: flex; gap: 10px; margin-top: 4px; }
+
+    .action-btn {
+      flex: 1;
+      padding: 13px 10px;
+      border: 1px solid var(--ink);
+      font-weight: 800;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: .05em;
+      cursor: pointer;
+      text-align: center;
+      text-decoration: none;
+    }
+
+    .btn-light { background: #fff; color: var(--ink); }
+    .btn-dark { background: var(--ink); color: var(--paper); }
+    .btn-wa { background: #15803D; border-color: #15803D; color: #fff; }
+    .action-btn:disabled { opacity: .55; cursor: not-allowed; }
+    .action-btn[hidden], .btn-row[hidden] { display: none; }
+
+    .status-note {
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.45;
+      border-top: 1px solid var(--rule);
+      padding-top: 10px;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="stage">
+    <div class="rec-badge" id="recBadge" hidden>Export en cours…</div>
+    <canvas id="masterCanvas" width="720" height="1280" aria-label="Aperçu du teaser 9:16"></canvas>
+  </div>
+
+  <video id="sourceVideo" muted loop playsinline preload="auto"></video>
+
+  <main class="controls">
+    <div class="controls-header">
+      <h1>Studio Carré — Teaser 9:16</h1>
+      <input type="color" class="color-input" id="inColor" value="#C83E2B" title="Couleur d'accent" aria-label="Couleur d'accent" />
+    </div>
+
+    <fieldset>
+      <legend class="field-title">1. Préréglage sectoriel</legend>
+      <div class="presets-row" id="presetsRow">
+        <button type="button" class="preset-btn" data-preset="food">Restauration</button>
+        <button type="button" class="preset-btn" data-preset="btp">BTP</button>
+        <button type="button" class="preset-btn" data-preset="agro">Agro</button>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend class="field-title">2. Clip vidéo (.mp4 / .webm)</legend>
+      <div class="video-row">
+        <input type="file" id="inVideo" accept="video/mp4,video/webm,video/quicktime" aria-label="Choisir un clip vidéo" />
+        <button type="button" class="small-btn" id="clearVideoBtn">Retirer</button>
+      </div>
+    </fieldset>
+
+    <div class="grid-2">
+      <label>Enseigne <input type="text" data-bind="brand" maxlength="28" /></label>
+      <label>Quartier / ville <input type="text" data-bind="location" maxlength="32" /></label>
+    </div>
+
+    <label>Mention haute <input type="text" data-bind="tag" maxlength="40" /></label>
+    <label>Titre de l'offre <input type="text" data-bind="headline" maxlength="60" /></label>
+    <label>Description factuelle <input type="text" data-bind="subline" maxlength="110" /></label>
+
+    <div class="grid-2">
+      <label>Légende tarif <input type="text" data-bind="priceCaption" maxlength="20" /></label>
+      <label>Tarif exact <input type="text" data-bind="price" maxlength="30" /></label>
+    </div>
+
+    <div class="grid-2">
+      <label>Légende contact <input type="text" data-bind="waLabel" maxlength="24" /></label>
+      <label>WhatsApp / site <input type="text" data-bind="phone" maxlength="24" inputmode="tel" /></label>
+    </div>
+
+    <div class="btn-row">
+      <button type="button" class="action-btn btn-light" id="replayBtn">Rejouer (10 s)</button>
+      <button type="button" class="action-btn btn-dark" id="exportBtn">Exporter la vidéo</button>
+    </div>
+
+    <div class="btn-row" id="resultRow" hidden>
+      <a class="action-btn btn-light" id="downloadLink" download>Télécharger</a>
+      <button type="button" class="action-btn btn-wa" id="shareBtn" hidden>Partager</button>
+    </div>
+
+    <p class="status-note" id="statusNote" role="status" aria-live="polite"></p>
+  </main>
+
+  <script>
+  (() => {
+    "use strict";
+
+    /* ================= Réglages ================= */
+    const W = 720, H = 1280;
+    const MEDIA_H = Math.round(H * .62);   // 794 px : zone vidéo
+    const CARD_Y = MEDIA_H;                // cartel papier en dessous
+    const CYCLE = 10;                      // secondes
+    const FADE_OUT_AT = 9.4;
+    const FONT = '"Helvetica Neue", Helvetica, Arial, sans-serif';
+    const PAD = 44;
+
+    /* Enseignes fictives : la page est publique */
+    const PRESETS = {
+      food: {
+        accent: "#C83E2B",
+        brand: "GRILL 225",
+        location: "Cocody · Abidjan",
+        tag: "Sur place & livraison",
+        headline: "Wrap poulet grillé",
+        subline: "Pain pita grillé à la commande, poulet mariné, crudités et sauce ail.",
+        priceCaption: "Tarif",
+        price: "2 500 FCFA",
+        waLabel: "Commande WhatsApp",
+        phone: "07 00 00 00 00"
+      },
+      btp: {
+        accent: "#B45309",
+        brand: "BÂTI SUD SARL",
+        location: "Treichville · Abidjan",
+        tag: "Génie civil & rénovation",
+        headline: "Construction & réhabilitation",
+        subline: "Maçonnerie, étanchéité, électricité bâtiment et suivi technique de chantier.",
+        priceCaption: "Site web",
+        price: "votre-site.ci",
+        waLabel: "Devis direct",
+        phone: "07 00 00 00 00"
+      },
+      agro: {
+        accent: "#15803D",
+        brand: "AGRO NOVA",
+        location: "Côte d'Ivoire",
+        tag: "Nutrition des cultures",
+        headline: "Formulations cacao, hévéa & maïs",
+        subline: "Formats 1 L liquide, sac granulé 25 kg et sachets doses calibrés par hectare.",
+        priceCaption: "Conditionnement",
+        price: "1 L · 25 kg",
+        waLabel: "Commande pro",
+        phone: "07 00 00 00 00"
+      }
+    };
+
+    /* ================= État ================= */
+    const $ = s => document.querySelector(s);
+    const canvas = $("#masterCanvas");
+    const ctx = canvas.getContext("2d", { alpha: false });
+    const video = $("#sourceVideo");
+    const note = $("#statusNote");
+    const colorInput = $("#inColor");
+    const inputs = {};
+    document.querySelectorAll("[data-bind]").forEach(el => { inputs[el.dataset.bind] = el; });
+
+    const state = { mode: "food", ...PRESETS.food };
+    let hasVideo = false;
+    let videoUrl = null;
+    let cycleStart = performance.now();
+    let exporting = false;
+    let exportUrl = null;
+    let exportFile = null;
+
+    const say = msg => { note.textContent = msg; };
+
+    /* ================= Formulaire ================= */
+    function applyPreset(key) {
+      const p = PRESETS[key];
+      if (!p) return;
+      Object.assign(state, p, { mode: key });
+      Object.keys(inputs).forEach(k => { inputs[k].value = p[k]; });
+      colorInput.value = p.accent;
+      document.querySelectorAll(".preset-btn").forEach(b =>
+        b.setAttribute("aria-pressed", String(b.dataset.preset === key)));
+      restartCycle();
+    }
+
+    $("#presetsRow").addEventListener("click", e => {
+      const b = e.target.closest("[data-preset]");
+      if (b && !exporting) applyPreset(b.dataset.preset);
+    });
+
+    Object.entries(inputs).forEach(([k, el]) => el.addEventListener("input", () => { state[k] = el.value; }));
+    colorInput.addEventListener("input", () => { state.accent = colorInput.value; });
+
+    /* ================= Vidéo locale (jamais envoyée sur un serveur) ================= */
+    $("#inVideo").addEventListener("change", e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      if (videoUrl) URL.revokeObjectURL(videoUrl);
+      videoUrl = URL.createObjectURL(file);
+      hasVideo = false;
+      say("Chargement du clip…");
+      video.src = videoUrl;
+      video.onloadeddata = () => {
+        hasVideo = true;
+        restartCycle();
+        say(`Clip chargé : ${file.name}. Vérifiez l'aperçu puis exportez.`);
+      };
+      video.onerror = () => {
+        hasVideo = false;
+        say("Ce clip ne peut pas être lu par ce navigateur. Essayez un .mp4 (H.264).");
+      };
+    });
+
+    $("#clearVideoBtn").addEventListener("click", () => {
+      if (exporting) return;
+      hasVideo = false;
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+      if (videoUrl) { URL.revokeObjectURL(videoUrl); videoUrl = null; }
+      $("#inVideo").value = "";
+      say("Clip retiré : retour à l'animation par défaut.");
+      restartCycle();
+    });
+
+    function restartCycle() {
+      cycleStart = performance.now();
+      if (hasVideo) {
+        video.currentTime = 0;
+        video.play().catch(() => {});
+      }
+    }
+
+    $("#replayBtn").addEventListener("click", () => { if (!exporting) restartCycle(); });
+
+    /* ================= Outils de dessin ================= */
+    const easeOutCubic = t => 1 - Math.pow(1 - t, 3);
+
+    // Entrée décalée puis sortie commune à 9,4 s
+    function anim(t, start, dur, dist) {
+      if (t < start) return { a: 0, y: dist };
+      if (t > FADE_OUT_AT) return { a: Math.max(0, 1 - (t - FADE_OUT_AT) / .5), y: 0 };
+      const e = easeOutCubic(Math.min(1, (t - start) / dur));
+      return { a: e, y: dist * (1 - e) };
+    }
+
+    const font = (weight, size) => `${weight} ${size}px ${FONT}`;
+
+    // Réduit la taille jusqu'à ce que le texte tienne sur une ligne
+    function fitSize(text, weight, size, maxW, min) {
+      let s = size;
+      ctx.font = font(weight, s);
+      while (s > min && ctx.measureText(text).width > maxW) {
+        s -= 1;
+        ctx.font = font(weight, s);
+      }
+      return s;
+    }
+
+    // Coupe en lignes ; ajoute « … » si le texte dépasse maxLines
+    function wrapLines(text, maxW, maxLines) {
+      const words = String(text).trim().split(/\s+/).filter(Boolean);
+      const lines = [];
+      let line = "";
+      for (let i = 0; i < words.length; i++) {
+        const test = line ? line + " " + words[i] : words[i];
+        if (ctx.measureText(test).width <= maxW || !line) { line = test; continue; }
+        lines.push(line);
+        line = words[i];
+        if (lines.length === maxLines) { line = null; break; }
+      }
+      if (line) lines.push(line);
+      if (lines.length > maxLines || line === null) {
+        let last = lines[maxLines - 1];
+        while (last && ctx.measureText(last + "…").width > maxW) last = last.slice(0, -1);
+        lines.length = maxLines;
+        lines[maxLines - 1] = last.trimEnd() + "…";
+      }
+      return lines;
+    }
+
+    function roundRect(x, y, w, h, r) {
+      ctx.beginPath();
+      if (ctx.roundRect) { ctx.roundRect(x, y, w, h, r); return; }
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+
+    /* ================= Zone média ================= */
+    function drawVideoCover() {
+      const vw = video.videoWidth, vh = video.videoHeight;
+      if (!vw || !vh) return false;
+      const s = Math.max(W / vw, MEDIA_H / vh);
+      const dw = vw * s, dh = vh * s;
+      ctx.drawImage(video, (W - dw) / 2, (MEDIA_H - dh) / 2, dw, dh);
+      return true;
+    }
+
+    // Animation par défaut : nature morte, sans personnage
+    function drawFallback(t) {
+      const zoom = 1 + Math.sin(t * .6) * .03;
+      ctx.translate(W / 2, MEDIA_H / 2);
+      ctx.scale(zoom, zoom);
+      ctx.translate(-W / 2, -MEDIA_H / 2);
+
+      if (state.mode === "food") {
+        const g = ctx.createLinearGradient(0, 0, W, MEDIA_H);
+        g.addColorStop(0, "#2B2118");
+        g.addColorStop(.65, "#3E2C1E");
+        g.addColorStop(1, "#1F1711");
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, W, MEDIA_H);
+        ctx.fillStyle = "#523A28";
+        ctx.fillRect(0, MEDIA_H * .66, W, MEDIA_H * .34);
+        ctx.fillStyle = "#EAE6DF";
+        ctx.beginPath();
+        ctx.ellipse(W / 2, MEDIA_H * .68, 250, 64, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#D4A36A";
+        roundRect(W / 2 - 155, MEDIA_H * .45, 310, 145, 44);
+        ctx.fill();
+        ctx.strokeStyle = "#7C4A21";
+        ctx.lineWidth = 8;
+        ctx.beginPath();
+        for (let i = 0; i < 4; i++) {
+          ctx.moveTo(W / 2 - 100 + i * 62, MEDIA_H * .48);
+          ctx.lineTo(W / 2 - 115 + i * 62, MEDIA_H * .61);
+        }
+        ctx.stroke();
+        ctx.strokeStyle = "rgba(255, 250, 240, .14)";
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        for (let s = 0; s < 3; s++) {
+          const bx = W * .4 + s * 70;
+          for (let y = 0; y <= 160; y += 10) {
+            const x = bx + Math.sin(t * 2 + y * .04 + s) * 12;
+            y ? ctx.lineTo(x, MEDIA_H * .42 - y) : ctx.moveTo(x, MEDIA_H * .42);
+          }
+        }
+        ctx.stroke();
+      } else if (state.mode === "btp") {
+        ctx.fillStyle = "#292524";
+        ctx.fillRect(0, 0, W, MEDIA_H);
+        ctx.strokeStyle = "rgba(247, 246, 242, .08)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let x = 0; x < W; x += 48) { ctx.moveTo(x, 0); ctx.lineTo(x, MEDIA_H); }
+        for (let y = 0; y < MEDIA_H; y += 48) { ctx.moveTo(0, y); ctx.lineTo(W, y); }
+        ctx.stroke();
+        ctx.fillStyle = "#57534E";
+        ctx.fillRect(W * .22, MEDIA_H * .34, 240, 340);
+        ctx.fillStyle = "#D97706";
+        ctx.fillRect(W * .56, MEDIA_H * .42, 150, 276);
+        ctx.fillStyle = "#1C1917";
+        ctx.fillRect(0, MEDIA_H * .77, W, MEDIA_H * .23);
+      } else {
+        ctx.fillStyle = "#1B2E22";
+        ctx.fillRect(0, 0, W, MEDIA_H);
+        ctx.fillStyle = "#2D4A36";
+        ctx.fillRect(0, MEDIA_H * .68, W, MEDIA_H * .32);
+        ctx.fillStyle = "#F7F6F2";
+        roundRect(W / 2 - 86, MEDIA_H * .36, 172, 300, 18);
+        ctx.fill();
+        ctx.fillStyle = "#15803D";
+        ctx.fillRect(W / 2 - 86, MEDIA_H * .46, 172, 124);
+        ctx.fillStyle = "#141413";
+        ctx.fillRect(W / 2 - 50, MEDIA_H * .31, 100, 40);
+      }
+    }
+
+    function drawMedia(t) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, W, MEDIA_H);
+      ctx.clip();
+      ctx.fillStyle = "#1C1917";
+      ctx.fillRect(0, 0, W, MEDIA_H);
+      if (!(hasVideo && video.readyState >= 2 && drawVideoCover())) drawFallback(t);
+      ctx.restore();
+    }
+
+    /* ================= Calques texte ================= */
+    function drawTopBar(t) {
+      const m = anim(t, .1, .5, -24);
+      if (!m.a) return;
+      ctx.save();
+      ctx.globalAlpha = m.a;
+      ctx.textBaseline = "middle";
+      const y = 36 + m.y, h = 54, maxEach = (W - 72 - 16) / 2;
+
+      const brand = state.brand.toUpperCase();
+      const bs = fitSize(brand, 800, 22, maxEach - 44, 14);
+      const bw = Math.min(maxEach, ctx.measureText(brand).width + 44);
+      ctx.fillStyle = "#F7F6F2";
+      ctx.fillRect(36, y, bw, h);
+      ctx.strokeStyle = "#141413";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(37, y + 1, bw - 2, h - 2);
+      ctx.fillStyle = "#141413";
+      ctx.font = font(800, bs);
+      ctx.fillText(brand, 58, y + h / 2 + 1);
+
+      if (state.location.trim()) {
+        const ls = fitSize(state.location, 600, 20, maxEach - 40, 13);
+        const lw = Math.min(maxEach, ctx.measureText(state.location).width + 40);
+        ctx.fillStyle = "#141413";
+        ctx.fillRect(W - 36 - lw, y, lw, h);
+        ctx.fillStyle = "#F7F6F2";
+        ctx.font = font(600, ls);
+        ctx.fillText(state.location, W - 36 - lw + 20, y + h / 2 + 1);
+      }
+      ctx.restore();
+    }
+
+    function drawCard(t) {
+      ctx.fillStyle = "#F7F6F2";
+      ctx.fillRect(0, CARD_Y, W, H - CARD_Y);
+      ctx.fillStyle = "#141413";
+      ctx.fillRect(0, CARD_Y, W, 4);
+
+      const m = anim(t, .3, .55, 28);
+      if (m.a) {
+        ctx.save();
+        ctx.globalAlpha = m.a;
+        ctx.textBaseline = "top";
+        const maxW = W - PAD * 2;
+
+        ctx.fillStyle = state.accent;
+        ctx.font = font(800, fitSize(state.tag.toUpperCase(), 800, 21, maxW, 15));
+        ctx.fillText(state.tag.toUpperCase(), PAD, CARD_Y + 38 + m.y);
+
+        ctx.fillStyle = "#141413";
+        ctx.font = font(800, 46);
+        let y = CARD_Y + 76 + m.y;
+        for (const line of wrapLines(state.headline, maxW, 2)) { ctx.fillText(line, PAD, y); y += 54; }
+
+        ctx.fillStyle = "#57534E";
+        ctx.font = font(400, 25);
+        y += 10;
+        for (const line of wrapLines(state.subline, maxW, 2)) { ctx.fillText(line, PAD, y); y += 34; }
+        ctx.restore();
+      }
+
+      const f = anim(t, .5, .5, 22);
+      if (!f.a) return;
+      ctx.save();
+      ctx.globalAlpha = f.a;
+      ctx.textBaseline = "top";
+      const top = H - 146 + f.y;
+
+      ctx.fillStyle = "#E2DFD7";
+      ctx.fillRect(PAD, top - 20, W - PAD * 2, 2);
+
+      // Bloc WhatsApp à droite (dimensionné en premier pour laisser la place au tarif)
+      const ps = fitSize(state.phone, 800, 27, 300, 18);
+      ctx.font = font(800, ps);
+      const phoneW = Math.max(230, ctx.measureText(state.phone).width + 52);
+      const waX = W - PAD - phoneW;
+      ctx.fillStyle = "#15803D";
+      ctx.fillRect(waX, top - 4, phoneW, 84);
+
+      ctx.textAlign = "right";
+      ctx.fillStyle = "rgba(255, 255, 255, .92)";
+      const wl = state.waLabel.toUpperCase();
+      ctx.font = font(600, fitSize(wl, 600, 18, phoneW - 44, 12));
+      ctx.fillText(wl, W - PAD - 22, top + 10);
+      ctx.fillStyle = "#FFFFFF";
+      ctx.font = font(800, ps);
+      ctx.fillText(state.phone, W - PAD - 22, top + 36);
+
+      // Bloc tarif à gauche
+      ctx.textAlign = "left";
+      const priceMax = waX - PAD - 20;
+      const pc = state.priceCaption.toUpperCase();
+      ctx.fillStyle = "#57534E";
+      ctx.font = font(700, fitSize(pc, 700, 19, priceMax, 12));
+      ctx.fillText(pc, PAD, top);
+      ctx.fillStyle = "#141413";
+      ctx.font = font(900, fitSize(state.price, 900, 40, priceMax, 16));
+      ctx.fillText(state.price, PAD, top + 28);
+      ctx.restore();
+    }
+
+    function drawProgress(t) {
+      ctx.fillStyle = "#E2DFD7";
+      ctx.fillRect(0, H - 6, W, 6);
+      ctx.fillStyle = state.accent;
+      ctx.fillRect(0, H - 6, W * Math.min(1, t / CYCLE), 6);
+    }
+
+    /* ================= Boucle ================= */
+    function frame(now) {
+      if (!exporting && now - cycleStart >= CYCLE * 1000) restartCycle();
+      const t = Math.min(CYCLE, (now - cycleStart) / 1000);
+      drawMedia(t);
+      drawTopBar(t);
+      drawCard(t);
+      drawProgress(t);
+      requestAnimationFrame(frame);
+    }
+
+    /* ================= Export vidéo (MediaRecorder) ================= */
+    const MIME_CANDIDATES = [
+      "video/mp4;codecs=avc1.42E01F",
+      "video/mp4;codecs=avc1",
+      "video/mp4",
+      "video/webm;codecs=vp9",
+      "video/webm;codecs=vp8",
+      "video/webm"
+    ];
+
+    function pickMime() {
+      if (typeof MediaRecorder === "undefined" || !MediaRecorder.isTypeSupported) return null;
+      return MIME_CANDIDATES.find(m => MediaRecorder.isTypeSupported(m)) || null;
+    }
+
+    function slug(s) {
+      return (s || "teaser").normalize("NFD").replace(/[̀-ͯ]/g, "")
+        .replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "teaser";
+    }
+
+    let abortReason = null;
+    document.addEventListener("visibilitychange", () => {
+      if (exporting && document.hidden) abortReason = "L'application est passée en arrière-plan : export annulé. Gardez l'écran allumé pendant les 10 s.";
+    });
+
+    async function exportVideo() {
+      if (exporting) return;
+      const mime = pickMime();
+      if (!mime || !canvas.captureStream) {
+        say("Ce navigateur ne sait pas exporter la vidéo. Utilisez Chrome (Android) ou Safari 14.3+ (iPhone), ou l'enregistreur d'écran.");
+        return;
+      }
+
+      const btn = $("#exportBtn");
+      const badge = $("#recBadge");
+      exporting = true;
+      abortReason = null;
+      btn.disabled = true;
+      badge.hidden = false;
+      $("#resultRow").hidden = true;
+
+      let wakeLock = null;
+      try { wakeLock = await navigator.wakeLock?.request("screen"); } catch (_) {}
+
+      const stream = canvas.captureStream(30);
+      const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 8_000_000 });
+      const chunks = [];
+      rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+      const stopped = new Promise(r => { rec.onstop = r; });
+
+      restartCycle();
+      rec.start(250);
+
+      // Compte à rebours visible
+      const t0 = performance.now();
+      await new Promise(resolve => {
+        const tick = () => {
+          const left = CYCLE - (performance.now() - t0) / 1000;
+          if (abortReason || left <= -0.05) return resolve();
+          badge.textContent = `Export en cours… ${Math.ceil(Math.max(0, left))} s`;
+          setTimeout(tick, 100);
+        };
+        tick();
+      });
+
+      rec.stop();
+      await stopped;
+      stream.getTracks().forEach(tr => tr.stop());
+      try { await wakeLock?.release(); } catch (_) {}
+
+      exporting = false;
+      btn.disabled = false;
+      badge.hidden = true;
+      restartCycle();
+
+      if (abortReason) { say(abortReason); return; }
+
+      const type = mime.split(";")[0];
+      const ext = type === "video/mp4" ? "mp4" : "webm";
+      const blob = new Blob(chunks, { type });
+      const name = `${slug(state.brand)}-teaser-9x16.${ext}`;
+
+      if (exportUrl) URL.revokeObjectURL(exportUrl);
+      exportUrl = URL.createObjectURL(blob);
+      exportFile = new File([blob], name, { type });
+
+      const link = $("#downloadLink");
+      link.href = exportUrl;
+      link.download = name;
+      $("#resultRow").hidden = false;
+      $("#shareBtn").hidden = !(navigator.canShare && navigator.canShare({ files: [exportFile] }));
+
+      const mb = (blob.size / 1e6).toFixed(1);
+      say(ext === "mp4"
+        ? `Vidéo prête : ${name} (${mb} Mo).`
+        : `Vidéo prête : ${name} (${mb} Mo). Format WebM : certains statuts WhatsApp le refusent, convertissez-le en MP4 si besoin.`);
+    }
+
+    $("#exportBtn").addEventListener("click", exportVideo);
+
+    $("#shareBtn").addEventListener("click", async () => {
+      if (!exportFile) return;
+      try {
+        await navigator.share({ files: [exportFile], title: state.brand });
+      } catch (err) {
+        if (err.name !== "AbortError") say("Partage impossible ici : utilisez « Télécharger ».");
+      }
+    });
+
+    /* ================= Démarrage ================= */
+    applyPreset("food");
+    say(pickMime()
+      ? "Prêt. Importez un clip, ajustez les textes puis « Exporter la vidéo » (10 s, garder l'écran allumé)."
+      : "Aperçu disponible. L'export vidéo n'est pas pris en charge par ce navigateur.");
+    requestAnimationFrame(frame);
+
+    if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
+      navigator.serviceWorker.register("sw.js").catch(() => {});
+    }
+  })();
+  </script>
+</body>
+</html>

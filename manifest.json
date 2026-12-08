@@ -1,0 +1,16 @@
+{
+  "name": "Studio Carré — Teaser 9:16",
+  "short_name": "Teaser 9:16",
+  "description": "Habillage d'un clip vidéo en publicité verticale 9:16 et export vidéo, dans le navigateur.",
+  "lang": "fr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#EAE7DF",
+  "theme_color": "#141413",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}
